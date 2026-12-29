@@ -8988,7 +8988,8 @@ std::vector<int> RealClient::batch_put_session_start(
             }
         }
     }
-    if (!fallback_indices.empty() && client_->HasExternalStoreBackend()) {
+    if (!fallback_indices.empty() && client_->HasExternalStoreBackend() &&
+        !client_->RequiresBothWrites()) {
         // Start owns these keys until it returns. Fall back only when there
         // is no outstanding native reservation to revoke.
         std::lock_guard lock(session_mutex_);
@@ -9209,10 +9210,8 @@ void RealClient::complete_session_range_put(
     // A destination must have accepted every range to remain viable.
     for (size_t i : active_indices) {
         const auto &session = put_sessions_.at(keys[i]);
-        if ((session.external_only || session.native_error) &&
-            session.external_error) {
-            results[i] = tl::unexpected(
-                session.native_error.value_or(*session.external_error));
+        if (auto error = session.WriteError(client_->RequiresBothWrites())) {
+            results[i] = tl::unexpected(*error);
         }
     }
 }
@@ -9325,21 +9324,16 @@ std::vector<int> RealClient::batch_put_session_end(
                 continue;
             }
             const auto &session = put_sessions_.at(keys[i]);
+            auto error = session.WriteError(client_->RequiresBothWrites());
+            if (error) results[i] = tl::unexpected(*error);
             if (session.external_only) {
-                if (session.external_error) {
-                    results[i] = tl::unexpected(*session.external_error);
-                }
                 put_sessions_.erase(keys[i]);
                 continue;
             }
-            if (session.native_error) {
-                // A failed range makes the entire native copy incomplete.
-                // Do not publish it even if a later range succeeded.
+            if (session.native_error || error) {
+                // Revoke the unfinished native reservation on a failed range.
                 failed_keys.push_back(keys[i]);
                 failed_indices.push_back(i);
-                if (session.external_error) {
-                    results[i] = tl::unexpected(*session.native_error);
-                }
                 continue;
             }
             if (session.cold_request) {

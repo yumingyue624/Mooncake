@@ -442,33 +442,15 @@ FinalizeDecision DetermineFinalizeDecision(
                          : summary.first_error};
 }
 
-// A key succeeds if either storage path succeeds; always wait for submitted
-// work.
-void CompleteExternalPut(
-    tl::expected<ExternalStoreTaskGuard, ErrorCode>& submission,
-    std::span<tl::expected<void, ErrorCode>> native_results) {
+// An empty guard means no external operation was requested.
+std::vector<tl::expected<void, ErrorCode>> WaitExternalMutation(
+    tl::expected<ExternalStoreTaskGuard, ErrorCode>& submission, size_t count) {
     if (!submission) {
-        LOG(WARNING) << "External put submission failed: "
-                     << submission.error();
-        return;
+        return std::vector<tl::expected<void, ErrorCode>>(
+            count, tl::unexpected(submission.error()));
     }
     ExternalStoreBackend::TaskOutput output;
-    auto statuses = submission->Wait(output);
-    for (size_t i = 0; i < statuses.size(); ++i) {
-        if (!statuses[i]) {
-            LOG(WARNING) << "External store operation failed at index=" << i
-                         << ": " << statuses[i].error();
-        } else {
-            native_results[i] = {};
-        }
-    }
-}
-
-tl::expected<void, ErrorCode> CompleteExternalPut(
-    tl::expected<ExternalStoreTaskGuard, ErrorCode>& submission,
-    tl::expected<void, ErrorCode> native_result = {}) {
-    CompleteExternalPut(submission, std::span(&native_result, 1));
-    return native_result;
+    return submission->Wait(output);
 }
 
 // Drain external deletes for diagnostics; callers return the native result.
@@ -490,6 +472,31 @@ void CompleteExternalRemove(
 }
 
 }  // namespace
+
+// Always drain submitted writes before releasing caller buffers.
+void Client::CompleteExternalPut(
+    tl::expected<ExternalStoreTaskGuard, ErrorCode>& submission,
+    std::span<tl::expected<void, ErrorCode>> native_results) const {
+    auto statuses = WaitExternalMutation(submission, native_results.size());
+    for (size_t i = 0; i < statuses.size(); ++i) {
+        if (!statuses[i]) {
+            LOG(WARNING) << "External put failed at index=" << i << ": "
+                         << statuses[i].error();
+            if (RequiresBothWrites() && native_results[i]) {
+                native_results[i] = tl::unexpected(statuses[i].error());
+            }
+        } else if (!RequiresBothWrites()) {
+            native_results[i] = {};
+        }
+    }
+}
+
+tl::expected<void, ErrorCode> Client::CompleteExternalPut(
+    tl::expected<ExternalStoreTaskGuard, ErrorCode>& submission,
+    tl::expected<void, ErrorCode> native_result) const {
+    CompleteExternalPut(submission, std::span(&native_result, 1));
+    return native_result;
+}
 
 [[nodiscard]] size_t CalculateSliceSize(const std::vector<Slice>& slices) {
     size_t slice_size = 0;
@@ -2377,8 +2384,8 @@ tl::expected<void, ErrorCode> Client::Put(
     const ObjectKey& key, std::vector<Slice>& slices,
     const ReplicateConfig& config, const WriteBufferStager& prepare_memory,
     bool require_direct) {
-    if (require_direct &&
-        (object_checksum_enabled_ || !HasClassicTransport("rdma"))) {
+    if (require_direct && (RequiresBothWrites() || object_checksum_enabled_ ||
+                           !HasClassicTransport("rdma"))) {
         return tl::unexpected(ErrorCode::NOT_SUPPORTED);
     }
     std::optional<uint64_t> object_checksum;

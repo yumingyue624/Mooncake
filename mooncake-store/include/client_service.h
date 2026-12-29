@@ -1247,6 +1247,16 @@ class Client {
                                  bool registered, bool allow_nvlink) const;
 
     tl::expected<void, ErrorCode> InitExternalStoreBackendFromEnvironment();
+    enum class WriteSelectionPolicy { EITHER, BOTH };
+    bool RequiresBothWrites() const {
+        return write_selection_policy_ == WriteSelectionPolicy::BOTH;
+    }
+    void CompleteExternalPut(
+        tl::expected<ExternalStoreTaskGuard, ErrorCode>& submission,
+        std::span<tl::expected<void, ErrorCode>> native_results) const;
+    tl::expected<void, ErrorCode> CompleteExternalPut(
+        tl::expected<ExternalStoreTaskGuard, ErrorCode>& submission,
+        tl::expected<void, ErrorCode> native_result = {}) const;
     tl::expected<ExternalStoreTaskGuard, ErrorCode> BatchExistsExternalAsync(
         const std::vector<ObjectKey>& keys);
     /**
@@ -1494,6 +1504,7 @@ class Client {
     std::shared_ptr<DistributedStorageBackend> dfs_storage_backend_;
     std::shared_ptr<SharedNvmeKvBackend> shared_kv_backend_;
     std::shared_ptr<ExternalStoreBackend> external_store_backend_;
+    WriteSelectionPolicy write_selection_policy_{WriteSelectionPolicy::EITHER};
 
     // Probe used by healDanglingLocalDiskReplica to prove a completed
     // LOCAL_DISK replica's backing file is gone. Installed by the owner of

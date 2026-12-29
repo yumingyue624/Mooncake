@@ -553,6 +553,8 @@ export MC_EXTERNAL_STORE_OPTIONS='{"config_path":"/etc/kvclient/client.conf"}'
 
 Use an absolute plugin path or a relative path containing `/`. Leave `MC_EXTERNAL_STORE_PLUGIN` unset to use only the native store.
 
+Set `MC_EXTERNAL_STORE_WRITE_POLICY` to `either` (default) to accept a complete write on either path, or `both` to require both paths to succeed. The policy applies per key across all ranges in a write session. A failed write does not roll back an already published copy. Strict direct RDMA writes are native-only and reject `both`.
+
 ---
 
 ### CXL-Aware Allocation — Memory Tiering

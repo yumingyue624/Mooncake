@@ -17,6 +17,14 @@ Client::InitExternalStoreBackendFromEnvironment() {
     const auto plugin_path =
         Environ::ReadOr(Variables::MC_EXTERNAL_STORE_PLUGIN, std::string{});
     if (plugin_path.empty()) return {};
+    const auto policy = Environ::ReadOr(
+        Variables::MC_EXTERNAL_STORE_WRITE_POLICY, std::string{"either"});
+    if (policy == "both") {
+        write_selection_policy_ = WriteSelectionPolicy::BOTH;
+    } else if (policy != "either") {
+        LOG(ERROR) << "Invalid MC_EXTERNAL_STORE_WRITE_POLICY: " << policy;
+        return tl::unexpected(ErrorCode::INVALID_PARAMS);
+    }
     std::unordered_map<std::string, std::string> options;
     try {
         struct_json::from_json(
