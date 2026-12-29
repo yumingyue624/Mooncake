@@ -453,20 +453,20 @@ std::vector<tl::expected<void, ErrorCode>> WaitExternalMutation(
     return submission->Wait(output);
 }
 
-// Drain external deletes for diagnostics; callers return the native result.
+// Explicit deletion is idempotent across both stores. Without an external
+// task, preserve the native API's original not-found result.
 void CompleteExternalRemove(
-    tl::expected<ExternalStoreTaskGuard, ErrorCode>& submission) {
-    if (!submission) {
-        LOG(WARNING) << "External delete submission failed: "
-                     << submission.error();
-        return;
-    }
-    ExternalStoreBackend::TaskOutput output;
-    auto statuses = submission->Wait(output);
+    tl::expected<ExternalStoreTaskGuard, ErrorCode>& submission,
+    std::span<tl::expected<void, ErrorCode>> native_results) {
+    auto statuses = WaitExternalMutation(submission, native_results.size());
     for (size_t i = 0; i < statuses.size(); ++i) {
-        if (!statuses[i]) {
-            LOG(WARNING) << "External delete failed at index=" << i << ": "
-                         << statuses[i].error();
+        auto& native = native_results[i];
+        if (!native && native.error() != ErrorCode::OBJECT_NOT_FOUND) continue;
+        const auto& external = statuses[i];
+        if (!external && external.error() != ErrorCode::OBJECT_NOT_FOUND) {
+            native = tl::unexpected(external.error());
+        } else {
+            native = {};
         }
     }
 }
@@ -4367,17 +4367,14 @@ tl::expected<void, ErrorCode> Client::Remove(const ObjectKey& key, bool force) {
     }
     auto external = BatchRemoveExternalAsync({key});
     auto result = master_client_.Remove(key, force);
-    CompleteExternalRemove(external);
     // if (storage_backend_) {
     //     storage_backend_->RemoveFile(key);
     // }
-    if (!result) {
-        return tl::unexpected(result.error());
-    }
-    if (hot_cache_) {
+    if (result && hot_cache_) {
         hot_cache_->RemoveHotKey(key);
     }
-    return {};
+    CompleteExternalRemove(external, std::span(&result, 1));
+    return result;
 }
 
 tl::expected<long, ErrorCode> Client::RemoveByPrefixes(
@@ -4445,7 +4442,6 @@ std::vector<tl::expected<void, ErrorCode>> Client::BatchRemove(
 
     auto external = BatchRemoveExternalAsync(keys);
     auto results = master_client_.BatchRemove(keys, force);
-    CompleteExternalRemove(external);
 
     const size_t result_count = std::min(keys.size(), results.size());
     std::vector<std::string> removed_keys;
@@ -4477,6 +4473,7 @@ std::vector<tl::expected<void, ErrorCode>> Client::BatchRemove(
     if (hot_cache_ && !removed_keys.empty())
         hot_cache_->RemoveHotKeys(removed_keys);
 
+    CompleteExternalRemove(external, std::span(results));
     return results;
 }
 
