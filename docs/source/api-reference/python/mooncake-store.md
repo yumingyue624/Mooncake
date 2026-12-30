@@ -1794,6 +1794,8 @@ def batch_probe_key(
 - Both policies return per-key existence results in the same length and order
   as `keys`: 1=readable when checked, 0=missing or unreadable. Negative values
   indicate errors, not cache misses.
+- External store hits also count as readable. External hits do not carry
+  Master leases; `"LastHitOnly"` leases the last complete Master candidate.
 - With `"LastHitOnly"`, the last group of `candidate_size` all-1 results is
   the selected, leased candidate. Earlier complete groups and incomplete
   groups retain their existence results. If no group is all-1, no complete
