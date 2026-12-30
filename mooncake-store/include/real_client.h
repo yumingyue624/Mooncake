@@ -1414,8 +1414,8 @@ class RealClient : public PyClient {
         size_t inflight_transfers{0};
         std::optional<ColdWriteRequest> cold_request;
 
-        std::optional<ErrorCode> WriteError(bool require_both) const {
-            if (require_both) {
+        std::optional<ErrorCode> WriteError(ExternalWritePolicy policy) const {
+            if (policy == ExternalWritePolicy::BOTH) {
                 return native_error ? native_error : external_error;
             }
             if (external_only) return external_error;

@@ -1252,10 +1252,6 @@ class Client {
     tl::expected<ExternalStoreTaskGuard, ErrorCode> BatchExistsExternalAsync(
         const std::vector<ObjectKey>& keys);
 
-    bool RequiresBothWrites() const {
-        return external_write_policy_ == ExternalWritePolicy::BOTH;
-    }
-
     /**
      * @brief Internal helper functions for initialization and data transfer
      */

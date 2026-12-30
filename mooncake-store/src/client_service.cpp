@@ -2390,8 +2390,9 @@ tl::expected<void, ErrorCode> Client::Put(
     const ObjectKey& key, std::vector<Slice>& slices,
     const ReplicateConfig& config, const WriteBufferStager& prepare_memory,
     bool require_direct) {
-    if (require_direct && (RequiresBothWrites() || object_checksum_enabled_ ||
-                           !HasClassicTransport("rdma"))) {
+    if (require_direct &&
+        (external_write_policy_ == ExternalWritePolicy::BOTH ||
+         object_checksum_enabled_ || !HasClassicTransport("rdma"))) {
         return tl::unexpected(ErrorCode::NOT_SUPPORTED);
     }
     std::optional<uint64_t> object_checksum;

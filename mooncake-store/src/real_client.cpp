@@ -8989,7 +8989,7 @@ std::vector<int> RealClient::batch_put_session_start(
         }
     }
     if (!fallback_indices.empty() && client_->HasExternalStoreBackend() &&
-        !client_->RequiresBothWrites()) {
+        client_->external_write_policy_ == ExternalWritePolicy::EITHER) {
         // Start owns these keys until it returns. Fall back only when there
         // is no outstanding native reservation to revoke.
         std::lock_guard lock(session_mutex_);
@@ -9211,7 +9211,7 @@ void RealClient::complete_session_range_put(
     for (size_t i : active_indices) {
         const auto &session = put_sessions_.at(keys[i]);
         if (const auto error =
-                session.WriteError(client_->RequiresBothWrites())) {
+                session.WriteError(client_->external_write_policy_)) {
             results[i] = tl::unexpected(*error);
         }
     }
@@ -9326,7 +9326,7 @@ std::vector<int> RealClient::batch_put_session_end(
             }
             const auto &session = put_sessions_.at(keys[i]);
             const auto error =
-                session.WriteError(client_->RequiresBothWrites());
+                session.WriteError(client_->external_write_policy_);
             if (error) {
                 results[i] = tl::unexpected(*error);
             }
