@@ -449,6 +449,8 @@ void CompleteExternalPut(
     std::span<tl::expected<void, ErrorCode>> native_results) {
     std::vector<tl::expected<void, ErrorCode>> statuses;
     if (!submission) {
+        LOG(WARNING) << "External put submission failed: "
+                     << submission.error();
         statuses.assign(native_results.size(),
                         tl::unexpected(submission.error()));
     } else {
@@ -457,8 +459,10 @@ void CompleteExternalPut(
     }
     for (size_t i = 0; i < statuses.size(); ++i) {
         if (!statuses[i]) {
-            LOG(WARNING) << "External store operation failed at index=" << i
-                         << ": " << statuses[i].error();
+            if (submission) {
+                LOG(WARNING) << "External store operation failed at index=" << i
+                             << ": " << statuses[i].error();
+            }
             if (policy == ExternalWritePolicy::BOTH && native_results[i]) {
                 native_results[i] = tl::unexpected(statuses[i].error());
             }
@@ -483,6 +487,8 @@ void CompleteExternalRemove(
     std::span<tl::expected<void, ErrorCode>> native_results) {
     std::vector<tl::expected<void, ErrorCode>> statuses;
     if (!submission) {
+        LOG(WARNING) << "External delete submission failed: "
+                     << submission.error();
         statuses.assign(native_results.size(),
                         tl::unexpected(submission.error()));
     } else {
@@ -490,12 +496,18 @@ void CompleteExternalRemove(
         statuses = submission->Wait(output);
     }
     for (size_t i = 0; i < statuses.size(); ++i) {
+        const auto& external = statuses[i];
+        const bool external_failed =
+            !external && external.error() != ErrorCode::OBJECT_NOT_FOUND;
+        if (submission && external_failed) {
+            LOG(WARNING) << "External delete failed at index=" << i << ": "
+                         << external.error();
+        }
         auto& native = native_results[i];
         if (!native && native.error() != ErrorCode::OBJECT_NOT_FOUND) {
             continue;
         }
-        const auto& external = statuses[i];
-        if (!external && external.error() != ErrorCode::OBJECT_NOT_FOUND) {
+        if (external_failed) {
             native = tl::unexpected(external.error());
         } else {
             native = {};
