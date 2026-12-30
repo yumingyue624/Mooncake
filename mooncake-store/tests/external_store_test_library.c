@@ -78,8 +78,6 @@ static int32_t exists(void* instance, const mc_store_object* objects,
 }
 static int32_t remove_keys(void* instance, const mc_store_object* objects,
                            size_t count, void** task) {
-    if (count == 1 && key_is(objects[0].key, "submit-missing"))
-        return MC_STORE_MISSING;
     return submit_keys(instance, objects, count, task, 1);
 }
 static const mc_store_slice* request_slice(const mc_store_object* object,

@@ -271,9 +271,6 @@ PluginExternalStoreBackend::Submit(
     if (objects.empty()) return task.release();
     const auto status = (api_->*submit)(instance_, objects.data(),
                                         objects.size(), &task->handle);
-    // Only a per-key remove result can confirm that an object is absent.
-    if (submit == &mc_store_plugin::remove_async && status == MC_STORE_MISSING)
-        return tl::unexpected(ErrorCode::TRANSFER_FAIL);
     if (status != MC_STORE_OK || !task->handle) {
         return tl::unexpected(status == MC_STORE_OK ? ErrorCode::INTERNAL_ERROR
                                                     : ToError(status));
@@ -291,9 +288,6 @@ std::vector<tl::expected<void, ErrorCode>> PluginExternalStoreBackend::Wait(
         status =
             api_->wait(instance_, task->handle, task->entries.data(), count);
     }
-    if (task->submit == &mc_store_plugin::remove_async &&
-        status == MC_STORE_MISSING)
-        return {count, tl::unexpected(ErrorCode::TRANSFER_FAIL)};
     const bool query = task->submit == &mc_store_plugin::exists_async;
     const bool read = task->submit == &mc_store_plugin::get_async ||
                       task->submit == &mc_store_plugin::get_ranges_async;

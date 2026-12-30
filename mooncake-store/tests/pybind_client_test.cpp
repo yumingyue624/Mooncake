@@ -2340,16 +2340,6 @@ TEST_F(ExternalStorePolicyTest, RemoveCombinesResultsPerKey) {
               std::vector<int>(4, toInt(ErrorCode::INVALID_PARAMS)));
 }
 
-TEST_F(ExternalStorePolicyTest, RemoveRejectsUnconfirmedMisses) {
-    ASSERT_NO_FATAL_FAILURE(StartStore("either"));
-    const std::string value(65, 'x');
-    for (const auto* key : {"submit-missing", "batch-missing"}) {
-        ASSERT_EQ(py_client_->put(key, std::span<const char>(value)), 0);
-        EXPECT_EQ(py_client_->remove(key, true),
-                  toInt(ErrorCode::TRANSFER_FAIL));
-    }
-}
-
 TEST_F(ExternalStorePolicyTest, RemoveDeletesAnExternalOnlyObject) {
     ASSERT_NO_FATAL_FAILURE(StartStore("either", "0"));
     const std::string value = "data";
