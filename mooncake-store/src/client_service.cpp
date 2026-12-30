@@ -462,8 +462,8 @@ void CompleteExternalPut(
         WaitExternalMutation(submission, native_results.size());
     for (size_t i = 0; i < statuses.size(); ++i) {
         if (!statuses[i]) {
-            LOG(WARNING) << "External put failed at index=" << i << ": "
-                         << statuses[i].error();
+            LOG(WARNING) << "External store operation failed at index=" << i
+                         << ": " << statuses[i].error();
             if (policy == ExternalWritePolicy::BOTH && native_results[i]) {
                 native_results[i] = tl::unexpected(statuses[i].error());
             }
