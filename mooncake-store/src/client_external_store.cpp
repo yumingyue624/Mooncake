@@ -1,6 +1,5 @@
 #include "client_service.h"
 
-#include <unordered_map>
 #include <utility>
 #include <glog/logging.h>
 #include <ylt/struct_json/json_reader.h>
@@ -14,10 +13,10 @@ namespace mooncake {
 tl::expected<void, ErrorCode>
 Client::InitExternalStoreBackendFromEnvironment() {
     using Variables = ExternalStoreEnvironmentVariables;
-    const auto plugin_path =
-        Environ::ReadOr(Variables::MC_EXTERNAL_STORE_PLUGIN, std::string{});
-    if (plugin_path.empty()) return {};
-    std::unordered_map<std::string, std::string> options;
+    const auto type =
+        Environ::ReadOr(Variables::MC_EXTERNAL_STORE_BACKEND, std::string{});
+    if (type.empty()) return {};
+    ExternalStoreBackend::Options options;
     try {
         struct_json::from_json(
             options, Environ::ReadOr(Variables::MC_EXTERNAL_STORE_OPTIONS,
@@ -34,10 +33,13 @@ Client::InitExternalStoreBackendFromEnvironment() {
         LOG(ERROR) << "Invalid MC_EXTERNAL_STORE_WRITE_POLICY: " << policy;
         return tl::unexpected(ErrorCode::INVALID_PARAMS);
     }
-    auto backend =
-        ExternalStoreBackend::Open(plugin_path, options["config_path"],
-                                   TenantId(master_client_.tenant_id()));
-    if (!backend) return tl::unexpected(backend.error());
+    auto backend = CreateExternalStoreBackend(
+        type, options, TenantId(master_client_.tenant_id()));
+    if (!backend) {
+        LOG(ERROR) << "Cannot initialize external store " << type << ": "
+                   << backend.error();
+        return tl::unexpected(backend.error());
+    }
     external_store_backend_ = std::move(*backend);
     return {};
 }
@@ -46,6 +48,37 @@ bool Client::ShouldGetFromExternalStore(ErrorCode query_error) const {
     return external_store_backend_ &&
            (query_error == ErrorCode::OBJECT_NOT_FOUND ||
             query_error == ErrorCode::REPLICA_IS_NOT_READY);
+}
+
+std::vector<tl::expected<int64_t, ErrorCode>> Client::BatchGetExternal(
+    const std::vector<ObjectKey>& keys,
+    const std::vector<std::vector<Slice>>& targets) {
+    if (keys.size() != targets.size()) {
+        return {keys.size(), tl::unexpected(ErrorCode::INVALID_PARAMS)};
+    }
+    auto submitted = BatchGetExternalAsync(keys, targets);
+    if (!submitted) {
+        if (external_store_backend_) {
+            LOG_EVERY_N(ERROR, 100)
+                << "External read submission failed: " << submitted.error();
+        }
+        return {keys.size(), tl::unexpected(submitted.error())};
+    }
+    ExternalStoreBackend::TaskOutput output;
+    auto statuses = submitted->Wait(output);
+    std::vector<tl::expected<int64_t, ErrorCode>> results(keys.size());
+    for (size_t i = 0; i < keys.size(); ++i) {
+        if (statuses[i]) {
+            results[i] = static_cast<int64_t>(output.actual_sizes[i]);
+        } else {
+            if (statuses[i].error() != ErrorCode::OBJECT_NOT_FOUND) {
+                LOG_EVERY_N(ERROR, 100) << "External read failed for key="
+                                        << keys[i] << ": " << statuses[i].error();
+            }
+            results[i] = tl::unexpected(statuses[i].error());
+        }
+    }
+    return results;
 }
 
 tl::expected<ExternalStoreTaskGuard, ErrorCode> Client::BatchGetExternalAsync(
@@ -88,6 +121,10 @@ Client::BatchQueryExternal(const std::vector<ObjectKey>& keys) {
     if (keys.empty()) return {};
     auto submitted = BatchExistsExternalAsync(keys);
     if (!submitted) {
+        if (external_store_backend_) {
+            LOG_EVERY_N(WARNING, 100)
+                << "External query submission failed: " << submitted.error();
+        }
         return std::vector<tl::expected<ExternalObjectInfo, ErrorCode>>(
             keys.size(), tl::unexpected(submitted.error()));
     }
@@ -97,6 +134,8 @@ Client::BatchQueryExternal(const std::vector<ObjectKey>& keys) {
         keys.size());
     for (size_t i = 0; i < keys.size(); ++i) {
         if (!statuses[i]) {
+            LOG_EVERY_N(WARNING, 100) << "External query failed for key="
+                                      << keys[i] << ": " << statuses[i].error();
             results[i] = tl::unexpected(statuses[i].error());
             continue;
         }

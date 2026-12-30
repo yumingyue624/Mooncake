@@ -377,6 +377,11 @@ class Client {
         return external_store_backend_ != nullptr;
     }
 
+    bool SupportsExternalRangeRead() const {
+        return external_store_backend_ &&
+               external_store_backend_->Capabilities().supports_range_read;
+    }
+
     /**
      * @brief Checks whether a failed Master query can use external storage.
      * @param query_error Error returned by the Master query.
@@ -398,6 +403,11 @@ class Client {
      */
     std::vector<tl::expected<ExternalObjectInfo, ErrorCode>> BatchQueryExternal(
         const std::vector<ObjectKey>& keys);
+
+    // Read complete objects and return the byte count for each destination.
+    std::vector<tl::expected<int64_t, ErrorCode>> BatchGetExternal(
+        const std::vector<ObjectKey>& keys,
+        const std::vector<std::vector<Slice>>& targets);
 
     /**
      * @brief Submits complete-object reads to the external backend. No Master
@@ -764,8 +774,8 @@ class Client {
         const DeleteWeightRevisionRequest& request);
 
     /**
-     * @brief Probe multiple objects, optionally leasing the last complete
-     *        candidate. LastHitOnly leases the last all-true candidate.
+     * @brief Probe multiple objects across native and external storage.
+     *        LastHitOnly leases the last complete Master candidate.
      * @param keys Vector of keys to check
      * @return Per-key existence results in input order
      */
