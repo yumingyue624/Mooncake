@@ -1413,14 +1413,6 @@ class RealClient : public PyClient {
         std::optional<ErrorCode> external_error{};
         size_t inflight_transfers{0};
         std::optional<ColdWriteRequest> cold_request;
-
-        std::optional<ErrorCode> WriteError(ExternalWritePolicy policy) const {
-            if (policy == ExternalWritePolicy::BOTH) {
-                return native_error ? native_error : external_error;
-            }
-            if (external_only) return external_error;
-            return external_error ? native_error : std::nullopt;
-        }
     };
     struct ExternalReadSource {};
     using GetSession = std::variant<QueryResult, ExternalReadSource>;

@@ -8078,6 +8078,16 @@ bool SessionBackendResultCountMatches(const char *operation, size_t expected,
     return false;
 }
 
+std::optional<ErrorCode> GetPutSessionError(
+    const RealClient::PutSessionEntry &session, ExternalWritePolicy policy) {
+    if (policy == ExternalWritePolicy::BOTH) {
+        return session.native_error ? session.native_error
+                                    : session.external_error;
+    }
+    if (session.external_only) return session.external_error;
+    return session.external_error ? session.native_error : std::nullopt;
+}
+
 struct ValueWindow {
     uint64_t offset = 0;
     uint64_t length = 0;
@@ -9267,7 +9277,7 @@ void RealClient::complete_session_range_put(
     for (size_t i : active_indices) {
         const auto &session = put_sessions_.at(keys[i]);
         if (const auto error =
-                session.WriteError(client_->external_write_policy_)) {
+                GetPutSessionError(session, client_->external_write_policy_)) {
             results[i] = tl::unexpected(*error);
         }
     }
@@ -9382,8 +9392,8 @@ std::vector<int> RealClient::batch_put_session_end(
             }
             const auto &session = put_sessions_.at(keys[i]);
             // A successful native commit must not clear a policy error.
-            if (const auto error =
-                    session.WriteError(client_->external_write_policy_)) {
+            if (const auto error = GetPutSessionError(
+                    session, client_->external_write_policy_)) {
                 results[i] = tl::unexpected(*error);
             }
             if (session.external_only) {
