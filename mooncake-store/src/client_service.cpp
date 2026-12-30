@@ -453,6 +453,33 @@ std::vector<tl::expected<void, ErrorCode>> WaitExternalMutation(
     return submission->Wait(output);
 }
 
+// Always drain submitted writes before releasing caller buffers.
+void CompleteExternalPut(
+    tl::expected<ExternalStoreTaskGuard, ErrorCode>& submission,
+    WriteSelectionPolicy policy,
+    std::span<tl::expected<void, ErrorCode>> native_results) {
+    auto statuses = WaitExternalMutation(submission, native_results.size());
+    for (size_t i = 0; i < statuses.size(); ++i) {
+        if (!statuses[i]) {
+            LOG(WARNING) << "External put failed at index=" << i << ": "
+                         << statuses[i].error();
+            if (policy == WriteSelectionPolicy::BOTH && native_results[i]) {
+                native_results[i] = tl::unexpected(statuses[i].error());
+            }
+        } else if (policy == WriteSelectionPolicy::EITHER) {
+            native_results[i] = {};
+        }
+    }
+}
+
+tl::expected<void, ErrorCode> CompleteExternalPut(
+    tl::expected<ExternalStoreTaskGuard, ErrorCode>& submission,
+    WriteSelectionPolicy policy,
+    tl::expected<void, ErrorCode> native_result = {}) {
+    CompleteExternalPut(submission, policy, std::span(&native_result, 1));
+    return native_result;
+}
+
 // Explicit deletion is idempotent across both stores. Without an external
 // task, preserve the native API's original not-found result.
 void CompleteExternalRemove(
@@ -472,31 +499,6 @@ void CompleteExternalRemove(
 }
 
 }  // namespace
-
-// Always drain submitted writes before releasing caller buffers.
-void Client::CompleteExternalPut(
-    tl::expected<ExternalStoreTaskGuard, ErrorCode>& submission,
-    std::span<tl::expected<void, ErrorCode>> native_results) const {
-    auto statuses = WaitExternalMutation(submission, native_results.size());
-    for (size_t i = 0; i < statuses.size(); ++i) {
-        if (!statuses[i]) {
-            LOG(WARNING) << "External put failed at index=" << i << ": "
-                         << statuses[i].error();
-            if (RequiresBothWrites() && native_results[i]) {
-                native_results[i] = tl::unexpected(statuses[i].error());
-            }
-        } else if (!RequiresBothWrites()) {
-            native_results[i] = {};
-        }
-    }
-}
-
-tl::expected<void, ErrorCode> Client::CompleteExternalPut(
-    tl::expected<ExternalStoreTaskGuard, ErrorCode>& submission,
-    tl::expected<void, ErrorCode> native_result) const {
-    CompleteExternalPut(submission, std::span(&native_result, 1));
-    return native_result;
-}
 
 [[nodiscard]] size_t CalculateSliceSize(const std::vector<Slice>& slices) {
     size_t slice_size = 0;
@@ -2430,7 +2432,7 @@ tl::expected<void, ErrorCode> Client::Put(
         ErrorCode err = start_result.error();
         if (err == ErrorCode::OBJECT_ALREADY_EXISTS) {
             VLOG(1) << "object_already_exists key=" << key;
-            return CompleteExternalPut(external);
+            return CompleteExternalPut(external, write_selection_policy_);
         }
         if (err == ErrorCode::NO_AVAILABLE_HANDLE) {
             LOG(WARNING) << "Failed to start put operation for key=" << key
@@ -2439,7 +2441,8 @@ tl::expected<void, ErrorCode> Client::Put(
             LOG(ERROR) << "Failed to start put operation for key=" << key
                        << ": " << toString(err);
         }
-        return CompleteExternalPut(external, tl::unexpected(err));
+        return CompleteExternalPut(external, write_selection_policy_,
+                                   tl::unexpected(err));
     }
 
     uint64_t shared_kv_allocation_id = 0;
@@ -2447,12 +2450,13 @@ tl::expected<void, ErrorCode> Client::Put(
         if (replica.is_local_disk_replica()) {
             if (!cold_write_handler_) {
                 return CompleteExternalPut(
-                    external, tl::unexpected(ErrorCode::UNABLE_OFFLOAD));
+                    external, write_selection_policy_,
+                    tl::unexpected(ErrorCode::UNABLE_OFFLOAD));
             }
             // An unknown remote completion retains the reservation until
             // its timeout.
             return CompleteExternalPut(
-                external,
+                external, write_selection_policy_,
                 cold_write_handler_(key, replica, slices, object_checksum));
         }
     }
@@ -2461,7 +2465,7 @@ tl::expected<void, ErrorCode> Client::Put(
         auto prepared = prepare_memory(slices);
         if (!prepared) {
             auto ignored = master_client_.PutRevoke(key, ReplicaType::ALL);
-            return CompleteExternalPut(external,
+            return CompleteExternalPut(external, write_selection_policy_,
                                        tl::unexpected(prepared.error()));
         }
         slices = std::move(*prepared);
@@ -2582,7 +2586,8 @@ tl::expected<void, ErrorCode> Client::Put(
         if (!end_result) {
             ErrorCode err = end_result.error();
             LOG(ERROR) << "Failed to end put operation: " << err;
-            return CompleteExternalPut(external, tl::unexpected(err));
+            return CompleteExternalPut(external, write_selection_policy_,
+                                       tl::unexpected(err));
         }
     }
 
@@ -2591,17 +2596,17 @@ tl::expected<void, ErrorCode> Client::Put(
             key, *finalize_decision.revoke_type, shared_kv_allocation_id);
         if (!revoke_result) {
             LOG(ERROR) << "Failed to revoke put operation";
-            return CompleteExternalPut(external,
+            return CompleteExternalPut(external, write_selection_policy_,
                                        tl::unexpected(revoke_result.error()));
         }
     }
 
     if (!finalize_decision.success) {
-        return CompleteExternalPut(external,
+        return CompleteExternalPut(external, write_selection_policy_,
                                    tl::unexpected(finalize_decision.error));
     }
 
-    return CompleteExternalPut(external);
+    return CompleteExternalPut(external, write_selection_policy_);
 }
 
 namespace {
@@ -4247,7 +4252,8 @@ std::vector<tl::expected<void, ErrorCode>> Client::BatchPut(
 
     FinalizeBatchPut(ops);
     auto native_results = CollectResults(ops);
-    CompleteExternalPut(external, std::span(native_results));
+    CompleteExternalPut(external, write_selection_policy_,
+                        std::span(native_results));
     return native_results;
 }
 

@@ -86,6 +86,8 @@ class QueryResult {
     }
 };
 
+enum class WriteSelectionPolicy { EITHER, BOTH };
+
 /**
  * @brief Client for interacting with the mooncake distributed object store
  */
@@ -1247,16 +1249,9 @@ class Client {
                                  bool registered, bool allow_nvlink) const;
 
     tl::expected<void, ErrorCode> InitExternalStoreBackendFromEnvironment();
-    enum class WriteSelectionPolicy { EITHER, BOTH };
     bool RequiresBothWrites() const {
         return write_selection_policy_ == WriteSelectionPolicy::BOTH;
     }
-    void CompleteExternalPut(
-        tl::expected<ExternalStoreTaskGuard, ErrorCode>& submission,
-        std::span<tl::expected<void, ErrorCode>> native_results) const;
-    tl::expected<void, ErrorCode> CompleteExternalPut(
-        tl::expected<ExternalStoreTaskGuard, ErrorCode>& submission,
-        tl::expected<void, ErrorCode> native_result = {}) const;
     tl::expected<ExternalStoreTaskGuard, ErrorCode> BatchExistsExternalAsync(
         const std::vector<ObjectKey>& keys);
     /**
