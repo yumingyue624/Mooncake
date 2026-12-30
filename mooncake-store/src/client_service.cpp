@@ -458,16 +458,17 @@ void CompleteExternalPut(
         statuses = submission->Wait(output);
     }
     for (size_t i = 0; i < statuses.size(); ++i) {
-        if (!statuses[i]) {
-            if (submission) {
-                LOG(WARNING) << "External store operation failed at index=" << i
-                             << ": " << statuses[i].error();
-            }
-            if (policy == ExternalWritePolicy::BOTH && native_results[i]) {
-                native_results[i] = tl::unexpected(statuses[i].error());
-            }
-        } else if (policy == ExternalWritePolicy::EITHER) {
-            native_results[i] = {};
+        const auto& external = statuses[i];
+        if (submission && !external) {
+            LOG(WARNING) << "External store operation failed at index=" << i
+                         << ": " << external.error();
+        }
+
+        auto& native = native_results[i];
+        if (policy == ExternalWritePolicy::EITHER && external) {
+            native = {};
+        } else if (policy == ExternalWritePolicy::BOTH && native && !external) {
+            native = tl::unexpected(external.error());
         }
     }
 }
