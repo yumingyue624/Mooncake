@@ -9210,7 +9210,8 @@ void RealClient::complete_session_range_put(
     // A destination must have accepted every range to remain viable.
     for (size_t i : active_indices) {
         const auto &session = put_sessions_.at(keys[i]);
-        if (auto error = session.WriteError(client_->RequiresBothWrites())) {
+        if (const auto error =
+                session.WriteError(client_->RequiresBothWrites())) {
             results[i] = tl::unexpected(*error);
         }
     }
@@ -9324,14 +9325,18 @@ std::vector<int> RealClient::batch_put_session_end(
                 continue;
             }
             const auto &session = put_sessions_.at(keys[i]);
-            auto error = session.WriteError(client_->RequiresBothWrites());
-            if (error) results[i] = tl::unexpected(*error);
+            const auto error =
+                session.WriteError(client_->RequiresBothWrites());
+            if (error) {
+                results[i] = tl::unexpected(*error);
+            }
             if (session.external_only) {
                 put_sessions_.erase(keys[i]);
                 continue;
             }
             if (session.native_error || error) {
-                // Revoke the unfinished native reservation on a failed range.
+                // Never publish an incomplete native copy, even if the
+                // external copy satisfies the write policy.
                 failed_keys.push_back(keys[i]);
                 failed_indices.push_back(i);
                 continue;

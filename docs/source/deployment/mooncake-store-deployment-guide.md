@@ -549,13 +549,14 @@ Set `MC_EXTERNAL_STORE_PLUGIN` in each process that creates a direct Store clien
 ```bash
 export MC_EXTERNAL_STORE_PLUGIN=/opt/kvclient/lib/libkvclient_mooncake_plugin.so
 export MC_EXTERNAL_STORE_OPTIONS='{"config_path":"/etc/kvclient/client.conf"}'
+export MC_EXTERNAL_STORE_WRITE_POLICY=both
 ```
 
 Use an absolute plugin path or a relative path containing `/`. Leave `MC_EXTERNAL_STORE_PLUGIN` unset to use only the native store.
 
-Set `MC_EXTERNAL_STORE_WRITE_POLICY` to `either` (default) to accept a complete write on either path, or `both` to require both paths to succeed. The policy applies per key across all ranges in a write session. A failed write does not roll back an already published copy. Strict direct RDMA writes are native-only and reject `both`.
+By default (`either`), one store must write the entire value. Set `MC_EXTERNAL_STORE_WRITE_POLICY=both` to require both stores to do so. Strict direct RDMA writes do not support `both`.
 
-With the external store enabled, `remove` and `batch_remove` succeed for a key only when both stores delete it or confirm it is absent, regardless of the write policy.
+For `remove` and `batch_remove`, both stores must delete the key or confirm it is absent.
 
 ---
 

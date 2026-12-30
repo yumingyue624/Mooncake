@@ -2125,95 +2125,6 @@ TEST_F(RealClientTest, BasicPutGetOperations) {
     EXPECT_EQ(exist_result, 1) << "Key should exist";
 }
 
-class ExternalStorePolicyTest : public RealClientTest {
-   protected:
-    void StartStore(const char* policy, const char* segment_size = "16MB") {
-        ASSERT_TRUE(master_.Start(InProcMasterConfigBuilder().build()));
-        master_address_ = master_.master_address();
-        auto config = MakeConfigDict("127.0.0.1", segment_size, "16MB");
-        config[CONFIG_KEY_PROTOCOL] = "tcp";
-        config[CONFIG_KEY_TENANT_ID] = "tenant";
-        ScopedEnvVar plugin("MC_EXTERNAL_STORE_PLUGIN", EXTERNAL_TEST_LIBRARY);
-        ScopedEnvVar options("MC_EXTERNAL_STORE_OPTIONS",
-                             R"({"config_path":"test"})");
-        ScopedEnvVar selection("MC_EXTERNAL_STORE_WRITE_POLICY", policy);
-        ASSERT_TRUE(py_client_->setup_internal(config));
-    }
-};
-
-TEST_F(ExternalStorePolicyTest, EitherAcceptsNativeWriteOnSubmissionFailure) {
-    ASSERT_NO_FATAL_FAILURE(StartStore(nullptr));
-    // The plugin rejects values larger than 64 bytes.
-    std::string value(65, 'x');
-    EXPECT_EQ(py_client_->put("large", std::span<const char>(value)), 0);
-}
-
-TEST_F(ExternalStorePolicyTest, BothRequiresExternalSuccessPerKey) {
-    ASSERT_NO_FATAL_FAILURE(StartStore("both"));
-    std::string value(65, 'x');
-    EXPECT_EQ(py_client_->put("large", std::span<const char>(value)),
-              toInt(ErrorCode::INVALID_PARAMS));
-    EXPECT_EQ(py_client_->isExist("large"), 1);
-    ASSERT_EQ(py_client_->register_buffer(value.data(), value.size()), 0);
-    EXPECT_EQ(py_client_->batch_put_from(
-                  {"good", "failed"}, {value.data(), value.data() + 4}, {4, 4}),
-              (std::vector<int>{0, toInt(ErrorCode::TRANSFER_FAIL)}));
-    EXPECT_EQ(py_client_->unregister_buffer(value.data()), 0);
-}
-
-TEST_F(ExternalStorePolicyTest, BothRejectsExternalOnlyWrites) {
-    ASSERT_NO_FATAL_FAILURE(StartStore("both", "0"));
-    const std::string value = "data";
-    EXPECT_LT(py_client_->put("external", std::span<const char>(value)), 0);
-    EXPECT_EQ(py_client_->isExist("external"), 1);
-    EXPECT_LT(py_client_->batch_put_session_start({"session"}, {4}).at(0), 0);
-}
-
-TEST_F(ExternalStorePolicyTest, BothRetainsRangeFailureUntilSessionEnd) {
-    ASSERT_NO_FATAL_FAILURE(StartStore("both"));
-    std::string value = "data";
-    ASSERT_EQ(py_client_->register_buffer(value.data(), value.size()), 0);
-    const std::vector<std::string> keys{"native-only"};
-    ASSERT_EQ(py_client_->batch_put_session_start(keys, {4}),
-              std::vector<int>{0});
-    const std::vector<int> invalid{toInt(ErrorCode::INVALID_PARAMS)};
-    EXPECT_EQ(py_client_->batch_put_from_multi_buffer_ranges(
-                  keys, {{value.data()}}, {{4}}, {{0}}),
-              invalid);
-    EXPECT_EQ(py_client_->batch_put_session_end(keys), invalid);
-    EXPECT_EQ(py_client_->isExist(keys.front()), 0);
-    EXPECT_EQ(py_client_->unregister_buffer(value.data()), 0);
-}
-
-TEST_F(ExternalStorePolicyTest, RemoveRequiresBothStoresToConfirmAbsence) {
-    ASSERT_NO_FATAL_FAILURE(StartStore("either"));
-    EXPECT_EQ(py_client_->remove("missing", true), 0);
-    EXPECT_EQ(py_client_->remove("failed", true),
-              toInt(ErrorCode::TRANSFER_FAIL));
-
-    // Only native accepts this object. Its successful removal must not hide
-    // the plugin's per-key error.
-    std::string value(65, 'x');
-    ASSERT_EQ(py_client_->put("failed", std::span<const char>(value)), 0);
-    EXPECT_EQ(py_client_->batchRemove({"missing", "failed"}, true),
-              (std::vector<int>{0, toInt(ErrorCode::TRANSFER_FAIL)}));
-    EXPECT_EQ(py_client_->isExist("failed"), 0);
-
-    // The test plugin rejects a batch larger than three before submission.
-    EXPECT_EQ(py_client_->batchRemove({"a", "b", "c", "d"}, true),
-              std::vector<int>(4, toInt(ErrorCode::INVALID_PARAMS)));
-}
-
-TEST_F(ExternalStorePolicyTest, RemoveDeletesAnExternalOnlyObject) {
-    ASSERT_NO_FATAL_FAILURE(StartStore("either", "0"));
-    const std::string value = "data";
-    ASSERT_EQ(py_client_->put("external", std::span<const char>(value)), 0);
-    ASSERT_EQ(py_client_->isExist("external"), 1);
-    EXPECT_EQ(py_client_->remove("external", true), 0);
-    EXPECT_EQ(py_client_->isExist("external"), 0);
-    EXPECT_EQ(py_client_->remove("external", true), 0);
-}
-
 TEST_F(RealClientTest, ReadsExternalCopyAfterNativeRemoval) {
     ASSERT_TRUE(master_.Start(InProcMasterConfigBuilder().build()));
     master_address_ = master_.master_address();
@@ -2320,6 +2231,95 @@ TEST_F(RealClientTest, FailedRangeRevokesNativeCopyWithoutPublishingIt) {
     ASSERT_EQ(py_client_->batch_put_session_start(keys, {64}),
               std::vector<int>{0});
     EXPECT_EQ(py_client_->batch_put_session_revoke(keys), std::vector<int>{0});
+}
+
+class ExternalStorePolicyTest : public RealClientTest {
+   protected:
+    void StartStore(const char* policy, const char* segment_size = "16MB") {
+        ASSERT_TRUE(master_.Start(InProcMasterConfigBuilder().build()));
+        master_address_ = master_.master_address();
+        auto config = MakeConfigDict("127.0.0.1", segment_size, "16MB");
+        config[CONFIG_KEY_PROTOCOL] = "tcp";
+        config[CONFIG_KEY_TENANT_ID] = "tenant";
+        ScopedEnvVar plugin("MC_EXTERNAL_STORE_PLUGIN", EXTERNAL_TEST_LIBRARY);
+        ScopedEnvVar options("MC_EXTERNAL_STORE_OPTIONS",
+                             R"({"config_path":"test"})");
+        ScopedEnvVar write_policy("MC_EXTERNAL_STORE_WRITE_POLICY", policy);
+        ASSERT_TRUE(py_client_->setup_internal(config));
+    }
+};
+
+TEST_F(ExternalStorePolicyTest, EitherAcceptsNativeWriteOnSubmissionFailure) {
+    ASSERT_NO_FATAL_FAILURE(StartStore(nullptr));
+    // The plugin rejects values larger than 64 bytes.
+    std::string value(65, 'x');
+    EXPECT_EQ(py_client_->put("large", std::span<const char>(value)), 0);
+}
+
+TEST_F(ExternalStorePolicyTest, BothRequiresExternalSuccessPerKey) {
+    ASSERT_NO_FATAL_FAILURE(StartStore("both"));
+    std::string value(65, 'x');
+    EXPECT_EQ(py_client_->put("large", std::span<const char>(value)),
+              toInt(ErrorCode::INVALID_PARAMS));
+    EXPECT_EQ(py_client_->isExist("large"), 1);
+    ASSERT_EQ(py_client_->register_buffer(value.data(), value.size()), 0);
+    EXPECT_EQ(py_client_->batch_put_from(
+                  {"good", "failed"}, {value.data(), value.data() + 4}, {4, 4}),
+              (std::vector<int>{0, toInt(ErrorCode::TRANSFER_FAIL)}));
+    EXPECT_EQ(py_client_->unregister_buffer(value.data()), 0);
+}
+
+TEST_F(ExternalStorePolicyTest, BothRejectsExternalOnlyWrites) {
+    ASSERT_NO_FATAL_FAILURE(StartStore("both", "0"));
+    const std::string value = "data";
+    EXPECT_LT(py_client_->put("external", std::span<const char>(value)), 0);
+    EXPECT_EQ(py_client_->isExist("external"), 1);
+    EXPECT_LT(py_client_->batch_put_session_start({"session"}, {4}).at(0), 0);
+}
+
+TEST_F(ExternalStorePolicyTest, BothRetainsRangeFailureUntilSessionEnd) {
+    ASSERT_NO_FATAL_FAILURE(StartStore("both"));
+    std::string value = "data";
+    ASSERT_EQ(py_client_->register_buffer(value.data(), value.size()), 0);
+    const std::vector<std::string> keys{"native-only"};
+    ASSERT_EQ(py_client_->batch_put_session_start(keys, {4}),
+              std::vector<int>{0});
+    const std::vector<int> invalid{toInt(ErrorCode::INVALID_PARAMS)};
+    EXPECT_EQ(py_client_->batch_put_from_multi_buffer_ranges(
+                  keys, {{value.data()}}, {{4}}, {{0}}),
+              invalid);
+    EXPECT_EQ(py_client_->batch_put_session_end(keys), invalid);
+    EXPECT_EQ(py_client_->isExist(keys.front()), 0);
+    EXPECT_EQ(py_client_->unregister_buffer(value.data()), 0);
+}
+
+TEST_F(ExternalStorePolicyTest, RemoveRequiresBothStoresToConfirmAbsence) {
+    ASSERT_NO_FATAL_FAILURE(StartStore("either"));
+    EXPECT_EQ(py_client_->remove("missing", true), 0);
+    EXPECT_EQ(py_client_->remove("failed", true),
+              toInt(ErrorCode::TRANSFER_FAIL));
+
+    // Only native accepts this object. Its successful removal must not hide
+    // the plugin's per-key error.
+    std::string value(65, 'x');
+    ASSERT_EQ(py_client_->put("failed", std::span<const char>(value)), 0);
+    EXPECT_EQ(py_client_->batchRemove({"missing", "failed"}, true),
+              (std::vector<int>{0, toInt(ErrorCode::TRANSFER_FAIL)}));
+    EXPECT_EQ(py_client_->isExist("failed"), 0);
+
+    // The test plugin rejects a batch larger than three before submission.
+    EXPECT_EQ(py_client_->batchRemove({"a", "b", "c", "d"}, true),
+              std::vector<int>(4, toInt(ErrorCode::INVALID_PARAMS)));
+}
+
+TEST_F(ExternalStorePolicyTest, RemoveDeletesAnExternalOnlyObject) {
+    ASSERT_NO_FATAL_FAILURE(StartStore("either", "0"));
+    const std::string value = "data";
+    ASSERT_EQ(py_client_->put("external", std::span<const char>(value)), 0);
+    ASSERT_EQ(py_client_->isExist("external"), 1);
+    EXPECT_EQ(py_client_->remove("external", true), 0);
+    EXPECT_EQ(py_client_->isExist("external"), 0);
+    EXPECT_EQ(py_client_->remove("external", true), 0);
 }
 
 TEST_F(RealClientTest, GetIntoAcceptsSubrangeOfLocalRegisteredBuffer) {

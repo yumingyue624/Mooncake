@@ -86,7 +86,7 @@ class QueryResult {
     }
 };
 
-enum class WriteSelectionPolicy { EITHER, BOTH };
+enum class ExternalWritePolicy { EITHER, BOTH };
 
 /**
  * @brief Client for interacting with the mooncake distributed object store
@@ -1249,11 +1249,13 @@ class Client {
                                  bool registered, bool allow_nvlink) const;
 
     tl::expected<void, ErrorCode> InitExternalStoreBackendFromEnvironment();
-    bool RequiresBothWrites() const {
-        return write_selection_policy_ == WriteSelectionPolicy::BOTH;
-    }
     tl::expected<ExternalStoreTaskGuard, ErrorCode> BatchExistsExternalAsync(
         const std::vector<ObjectKey>& keys);
+
+    bool RequiresBothWrites() const {
+        return external_write_policy_ == ExternalWritePolicy::BOTH;
+    }
+
     /**
      * @brief Internal helper functions for initialization and data transfer
      */
@@ -1499,7 +1501,7 @@ class Client {
     std::shared_ptr<DistributedStorageBackend> dfs_storage_backend_;
     std::shared_ptr<SharedNvmeKvBackend> shared_kv_backend_;
     std::shared_ptr<ExternalStoreBackend> external_store_backend_;
-    WriteSelectionPolicy write_selection_policy_{WriteSelectionPolicy::EITHER};
+    ExternalWritePolicy external_write_policy_{ExternalWritePolicy::EITHER};
 
     // Probe used by healDanglingLocalDiskReplica to prove a completed
     // LOCAL_DISK replica's backing file is gone. Installed by the owner of
