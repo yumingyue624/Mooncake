@@ -442,24 +442,19 @@ FinalizeDecision DetermineFinalizeDecision(
                          : summary.first_error};
 }
 
-// An empty guard means no external operation was requested.
-std::vector<tl::expected<void, ErrorCode>> WaitExternalMutation(
-    tl::expected<ExternalStoreTaskGuard, ErrorCode>& submission, size_t count) {
-    if (!submission) {
-        return std::vector<tl::expected<void, ErrorCode>>(
-            count, tl::unexpected(submission.error()));
-    }
-    ExternalStoreBackend::TaskOutput output;
-    return submission->Wait(output);
-}
-
 // Always drain submitted writes before releasing caller buffers.
 void CompleteExternalPut(
     tl::expected<ExternalStoreTaskGuard, ErrorCode>& submission,
     ExternalWritePolicy policy,
     std::span<tl::expected<void, ErrorCode>> native_results) {
-    const auto statuses =
-        WaitExternalMutation(submission, native_results.size());
+    std::vector<tl::expected<void, ErrorCode>> statuses;
+    if (!submission) {
+        statuses.assign(native_results.size(),
+                        tl::unexpected(submission.error()));
+    } else {
+        ExternalStoreBackend::TaskOutput output;
+        statuses = submission->Wait(output);
+    }
     for (size_t i = 0; i < statuses.size(); ++i) {
         if (!statuses[i]) {
             LOG(WARNING) << "External store operation failed at index=" << i
@@ -486,8 +481,14 @@ tl::expected<void, ErrorCode> CompleteExternalPut(
 void CompleteExternalRemove(
     tl::expected<ExternalStoreTaskGuard, ErrorCode>& submission,
     std::span<tl::expected<void, ErrorCode>> native_results) {
-    const auto statuses =
-        WaitExternalMutation(submission, native_results.size());
+    std::vector<tl::expected<void, ErrorCode>> statuses;
+    if (!submission) {
+        statuses.assign(native_results.size(),
+                        tl::unexpected(submission.error()));
+    } else {
+        ExternalStoreBackend::TaskOutput output;
+        statuses = submission->Wait(output);
+    }
     for (size_t i = 0; i < statuses.size(); ++i) {
         auto& native = native_results[i];
         if (!native && native.error() != ErrorCode::OBJECT_NOT_FOUND) {
