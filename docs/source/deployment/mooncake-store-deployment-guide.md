@@ -556,7 +556,7 @@ Use an absolute plugin path or a relative path containing `/`. Leave `MC_EXTERNA
 
 By default (`either`), one store must write the entire value. Set `MC_EXTERNAL_STORE_WRITE_POLICY=both` to require both stores to do so. Strict direct RDMA writes do not support `both`.
 
-For `remove` and `batch_remove`, both stores must delete the key or confirm it is absent.
+For `remove` and `batch_remove`, a miss on one store returns the result from the other store. If both report a miss, the result is `OBJECT_NOT_FOUND`. Plugins should return `MC_STORE_MISSING` for absent keys.
 
 ---
 

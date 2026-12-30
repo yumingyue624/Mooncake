@@ -2293,9 +2293,10 @@ TEST_F(ExternalStorePolicyTest, BothRetainsRangeFailureUntilSessionEnd) {
     EXPECT_EQ(py_client_->unregister_buffer(value.data()), 0);
 }
 
-TEST_F(ExternalStorePolicyTest, RemoveRequiresBothStoresToConfirmAbsence) {
+TEST_F(ExternalStorePolicyTest, RemoveCombinesResultsPerKey) {
     ASSERT_NO_FATAL_FAILURE(StartStore("either"));
-    EXPECT_EQ(py_client_->remove("missing", true), 0);
+    EXPECT_EQ(py_client_->remove("missing", true),
+              toInt(ErrorCode::OBJECT_NOT_FOUND));
     EXPECT_EQ(py_client_->remove("failed", true),
               toInt(ErrorCode::TRANSFER_FAIL));
 
@@ -2303,8 +2304,10 @@ TEST_F(ExternalStorePolicyTest, RemoveRequiresBothStoresToConfirmAbsence) {
     // the plugin's per-key error.
     std::string value(65, 'x');
     ASSERT_EQ(py_client_->put("failed", std::span<const char>(value)), 0);
-    EXPECT_EQ(py_client_->batchRemove({"missing", "failed"}, true),
-              (std::vector<int>{0, toInt(ErrorCode::TRANSFER_FAIL)}));
+    ASSERT_EQ(py_client_->put("native", std::span<const char>(value)), 0);
+    EXPECT_EQ(py_client_->batchRemove({"native", "missing", "failed"}, true),
+              (std::vector<int>{0, toInt(ErrorCode::OBJECT_NOT_FOUND),
+                                toInt(ErrorCode::TRANSFER_FAIL)}));
     EXPECT_EQ(py_client_->isExist("failed"), 0);
 
     // The test plugin rejects a batch larger than three before submission.
@@ -2319,7 +2322,8 @@ TEST_F(ExternalStorePolicyTest, RemoveDeletesAnExternalOnlyObject) {
     ASSERT_EQ(py_client_->isExist("external"), 1);
     EXPECT_EQ(py_client_->remove("external", true), 0);
     EXPECT_EQ(py_client_->isExist("external"), 0);
-    EXPECT_EQ(py_client_->remove("external", true), 0);
+    EXPECT_EQ(py_client_->remove("external", true),
+              toInt(ErrorCode::OBJECT_NOT_FOUND));
 }
 
 TEST_F(RealClientTest, GetIntoAcceptsSubrangeOfLocalRegisteredBuffer) {

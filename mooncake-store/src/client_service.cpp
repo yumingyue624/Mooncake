@@ -481,8 +481,7 @@ tl::expected<void, ErrorCode> CompleteExternalPut(
     return native_result;
 }
 
-// Explicit deletion is idempotent across both stores. Without an external
-// task, preserve the native API's original not-found result.
+// A miss on either side defers to the other store's result.
 void CompleteExternalRemove(
     tl::expected<ExternalStoreTaskGuard, ErrorCode>& submission,
     std::span<tl::expected<void, ErrorCode>> native_results) {
@@ -495,13 +494,12 @@ void CompleteExternalRemove(
         statuses = submission->Wait(output);
     }
     for (size_t i = 0; i < statuses.size(); ++i) {
-        auto& native = native_results[i];
-        if (!native && native.error() == ErrorCode::OBJECT_NOT_FOUND) {
-            native = {};
-        }
         const auto& external = statuses[i];
-        if (native && !external &&
-            external.error() != ErrorCode::OBJECT_NOT_FOUND) {
+        if (!external && external.error() == ErrorCode::OBJECT_NOT_FOUND) {
+            continue;
+        }
+        auto& native = native_results[i];
+        if (native || native.error() == ErrorCode::OBJECT_NOT_FOUND) {
             native = external;
         }
     }
