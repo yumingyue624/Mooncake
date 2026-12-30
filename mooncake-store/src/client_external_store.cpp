@@ -42,6 +42,37 @@ bool Client::ShouldGetFromExternalStore(ErrorCode query_error) const {
             query_error == ErrorCode::REPLICA_IS_NOT_READY);
 }
 
+std::vector<tl::expected<int64_t, ErrorCode>> Client::BatchGetExternal(
+    const std::vector<ObjectKey>& keys,
+    const std::vector<std::vector<Slice>>& targets) {
+    if (keys.size() != targets.size()) {
+        return {keys.size(), tl::unexpected(ErrorCode::INVALID_PARAMS)};
+    }
+    auto submitted = BatchGetExternalAsync(keys, targets);
+    if (!submitted) {
+        if (external_store_backend_) {
+            LOG_EVERY_N(ERROR, 100)
+                << "External read submission failed: " << submitted.error();
+        }
+        return {keys.size(), tl::unexpected(submitted.error())};
+    }
+    ExternalStoreBackend::TaskOutput output;
+    auto statuses = submitted->Wait(output);
+    std::vector<tl::expected<int64_t, ErrorCode>> results(keys.size());
+    for (size_t i = 0; i < keys.size(); ++i) {
+        if (statuses[i]) {
+            results[i] = static_cast<int64_t>(output.actual_sizes[i]);
+        } else {
+            if (statuses[i].error() != ErrorCode::OBJECT_NOT_FOUND) {
+                LOG_EVERY_N(ERROR, 100) << "External read failed for key="
+                                        << keys[i] << ": " << statuses[i].error();
+            }
+            results[i] = tl::unexpected(statuses[i].error());
+        }
+    }
+    return results;
+}
+
 tl::expected<ExternalStoreTaskGuard, ErrorCode> Client::BatchGetExternalAsync(
     const std::vector<ObjectKey>& keys,
     const std::vector<std::vector<Slice>>& targets) {
@@ -82,6 +113,10 @@ Client::BatchQueryExternal(const std::vector<ObjectKey>& keys) {
     if (keys.empty()) return {};
     auto submitted = BatchExistsExternalAsync(keys);
     if (!submitted) {
+        if (external_store_backend_) {
+            LOG_EVERY_N(WARNING, 100)
+                << "External query submission failed: " << submitted.error();
+        }
         return std::vector<tl::expected<ExternalObjectInfo, ErrorCode>>(
             keys.size(), tl::unexpected(submitted.error()));
     }
@@ -91,6 +126,8 @@ Client::BatchQueryExternal(const std::vector<ObjectKey>& keys) {
         keys.size());
     for (size_t i = 0; i < keys.size(); ++i) {
         if (!statuses[i]) {
+            LOG_EVERY_N(WARNING, 100) << "External query failed for key="
+                                      << keys[i] << ": " << statuses[i].error();
             results[i] = tl::unexpected(statuses[i].error());
             continue;
         }
