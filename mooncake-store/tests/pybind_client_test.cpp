@@ -2332,11 +2332,22 @@ TEST_F(ExternalStorePolicyTest, RemoveCombinesResultsPerKey) {
     EXPECT_EQ(py_client_->batchRemove({"native", "missing", "failed"}, true),
               (std::vector<int>{0, toInt(ErrorCode::OBJECT_NOT_FOUND),
                                 toInt(ErrorCode::TRANSFER_FAIL)}));
-    EXPECT_EQ(py_client_->isExist("failed"), 0);
+    // With the native copy gone, the plugin's query error is visible.
+    EXPECT_EQ(py_client_->isExist("failed"), toInt(ErrorCode::TRANSFER_FAIL));
 
     // The test plugin rejects a batch larger than three before submission.
     EXPECT_EQ(py_client_->batchRemove({"a", "b", "c", "d"}, true),
               std::vector<int>(4, toInt(ErrorCode::INVALID_PARAMS)));
+}
+
+TEST_F(ExternalStorePolicyTest, RemoveRejectsUnconfirmedMisses) {
+    ASSERT_NO_FATAL_FAILURE(StartStore("either"));
+    const std::string value(65, 'x');
+    for (const auto* key : {"submit-missing", "batch-missing"}) {
+        ASSERT_EQ(py_client_->put(key, std::span<const char>(value)), 0);
+        EXPECT_EQ(py_client_->remove(key, true),
+                  toInt(ErrorCode::TRANSFER_FAIL));
+    }
 }
 
 TEST_F(ExternalStorePolicyTest, RemoveDeletesAnExternalOnlyObject) {
