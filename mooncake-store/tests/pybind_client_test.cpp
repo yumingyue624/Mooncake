@@ -2301,7 +2301,7 @@ TEST_F(ExternalStorePolicyTest, BothRejectsExternalOnlyWrites) {
     EXPECT_LT(py_client_->batch_put_session_start({"session"}, {4}).at(0), 0);
 }
 
-TEST_F(ExternalStorePolicyTest, BothRetainsRangeFailureUntilSessionEnd) {
+TEST_F(ExternalStorePolicyTest, BothReportsRangeFailureAndKeepsNativeCopy) {
     ASSERT_NO_FATAL_FAILURE(StartStore("both"));
     std::string value = "data";
     ASSERT_EQ(py_client_->register_buffer(value.data(), value.size()), 0);
@@ -2313,8 +2313,11 @@ TEST_F(ExternalStorePolicyTest, BothRetainsRangeFailureUntilSessionEnd) {
                   keys, {{value.data()}}, {{4}}, {{0}}),
               invalid);
     EXPECT_EQ(py_client_->batch_put_session_end(keys), invalid);
-    EXPECT_EQ(py_client_->isExist(keys.front()), 0);
     EXPECT_EQ(py_client_->unregister_buffer(value.data()), 0);
+    auto copy = py_client_->get_buffer(keys.front());
+    ASSERT_NE(copy, nullptr);
+    EXPECT_EQ(std::string(static_cast<const char*>(copy->ptr()), copy->size()),
+              value);
 }
 
 TEST_F(ExternalStorePolicyTest, RemoveCombinesResultsPerKey) {

@@ -9381,18 +9381,18 @@ std::vector<int> RealClient::batch_put_session_end(
                 continue;
             }
             const auto &session = put_sessions_.at(keys[i]);
-            const auto error =
-                session.WriteError(client_->external_write_policy_);
-            if (error) {
+            // A successful native commit must not clear a policy error.
+            if (const auto error =
+                    session.WriteError(client_->external_write_policy_)) {
                 results[i] = tl::unexpected(*error);
             }
             if (session.external_only) {
                 put_sessions_.erase(keys[i]);
                 continue;
             }
-            if (session.native_error || error) {
-                // Never publish an incomplete native copy, even if the
-                // external copy satisfies the write policy.
+            if (session.native_error) {
+                // A failed range makes the entire native copy incomplete.
+                // Do not publish it even if a later range succeeded.
                 failed_keys.push_back(keys[i]);
                 failed_indices.push_back(i);
                 continue;
@@ -9441,7 +9441,6 @@ std::vector<int> RealClient::batch_put_session_end(
         std::lock_guard lock(session_mutex_);
         if (result) {
             put_sessions_.erase(cold.key);
-            results[cold.index] = {};
         } else {
             results[cold.index] = tl::unexpected(result.error());
             if (result.error() == ErrorCode::INVALID_WRITE) {
@@ -9486,7 +9485,6 @@ std::vector<int> RealClient::batch_put_session_end(
             std::lock_guard<std::mutex> lock(session_mutex_);
             put_sessions_.erase(end_keys[j]);
         }
-        results[i] = {};
     }
 
     if (nof_revoke_keys.empty()) {
@@ -9514,7 +9512,6 @@ std::vector<int> RealClient::batch_put_session_end(
             std::lock_guard<std::mutex> lock(session_mutex_);
             put_sessions_.erase(nof_revoke_keys[k]);
         }
-        results[i] = {};
     }
     return ToPyResults(results);
 }
