@@ -549,7 +549,7 @@ Set `MC_EXTERNAL_STORE_PLUGIN` in each process that creates a direct Store clien
 ```bash
 export MC_EXTERNAL_STORE_PLUGIN=/opt/kvclient/lib/libkvclient_mooncake_plugin.so
 export MC_EXTERNAL_STORE_OPTIONS='{"config_path":"/etc/kvclient/client.conf"}'
-export MC_EXTERNAL_STORE_WRITE_POLICY=both
+export MC_EXTERNAL_STORE_WRITE_POLICY=either
 ```
 
 Use an absolute plugin path or a relative path containing `/`. Leave `MC_EXTERNAL_STORE_PLUGIN` unset to use only the native store.

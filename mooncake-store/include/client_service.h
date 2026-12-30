@@ -1251,7 +1251,6 @@ class Client {
     tl::expected<void, ErrorCode> InitExternalStoreBackendFromEnvironment();
     tl::expected<ExternalStoreTaskGuard, ErrorCode> BatchExistsExternalAsync(
         const std::vector<ObjectKey>& keys);
-
     /**
      * @brief Internal helper functions for initialization and data transfer
      */
