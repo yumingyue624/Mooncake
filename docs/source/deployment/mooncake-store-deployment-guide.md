@@ -552,6 +552,7 @@ or the Store client daemon for IPC deployments. Leave
 ```bash
 export MC_EXTERNAL_STORE_BACKEND=plugin
 export MC_EXTERNAL_STORE_OPTIONS='{"plugin_path":"/opt/kvclient/lib/libkvclient_mooncake_plugin.so","config_path":"/etc/kvclient/client.conf"}'
+export MC_EXTERNAL_STORE_WRITE_POLICY=either
 ```
 
 The `plugin` backend requires a `plugin_path` containing `/` and a nonempty
@@ -559,6 +560,10 @@ The `plugin` backend requires a `plugin_path` containing `/` and a nonempty
 **Experimental**: plugins must export only `mooncake_external_store_get_api`,
 hide internal symbols, and stop and join all background threads before `destroy`
 returns.
+
+By default (`either`), one store must write the entire value. Set
+`MC_EXTERNAL_STORE_WRITE_POLICY=both` to require both stores to do so. Strict
+direct RDMA writes do not support `both`.
 
 ---
 

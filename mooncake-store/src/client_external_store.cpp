@@ -25,6 +25,14 @@ Client::InitExternalStoreBackendFromEnvironment() {
         LOG(ERROR) << "Invalid MC_EXTERNAL_STORE_OPTIONS: " << error.what();
         return tl::unexpected(ErrorCode::INVALID_PARAMS);
     }
+    const auto policy = Environ::ReadOr(
+        Variables::MC_EXTERNAL_STORE_WRITE_POLICY, std::string{"either"});
+    if (policy == "both") {
+        external_write_policy_ = ExternalWritePolicy::BOTH;
+    } else if (policy != "either") {
+        LOG(ERROR) << "Invalid MC_EXTERNAL_STORE_WRITE_POLICY: " << policy;
+        return tl::unexpected(ErrorCode::INVALID_PARAMS);
+    }
     auto backend = CreateExternalStoreBackend(
         type, options, TenantId(master_client_.tenant_id()));
     if (!backend) {

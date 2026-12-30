@@ -86,6 +86,8 @@ class QueryResult {
     }
 };
 
+enum class ExternalWritePolicy { EITHER, BOTH };
+
 /**
  * @brief Client for interacting with the mooncake distributed object store
  */
@@ -1504,6 +1506,7 @@ class Client {
     std::shared_ptr<DistributedStorageBackend> dfs_storage_backend_;
     std::shared_ptr<SharedNvmeKvBackend> shared_kv_backend_;
     std::shared_ptr<ExternalStoreBackend> external_store_backend_;
+    ExternalWritePolicy external_write_policy_{ExternalWritePolicy::EITHER};
 
     // Probe used by healDanglingLocalDiskReplica to prove a completed
     // LOCAL_DISK replica's backing file is gone. Installed by the owner of
